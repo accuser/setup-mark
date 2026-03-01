@@ -1,0 +1,29 @@
+# Example: Book with code execution and PDF output
+# Copy this file to .github/workflows/build.yml in your Mark project.
+name: Build book
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: accuser/setup-mark@v1
+      - uses: accuser/check-mark@v1
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: accuser/setup-mark@v1
+        with:
+          python: true
+          typst: true
+      - uses: accuser/build-mark@v1
+        with:
+          cache-execution: true

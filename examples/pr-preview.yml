@@ -1,0 +1,32 @@
+# Example: PR preview with Netlify deploy previews
+# Copy this file to .github/workflows/preview.yml in your Mark project.
+#
+# Required secrets:
+#   NETLIFY_AUTH_TOKEN — Netlify personal access token
+#
+# Required input:
+#   Set netlify-site-id to your Netlify site ID
+name: Preview
+
+on:
+  pull_request:
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: accuser/setup-mark@v1
+        with:
+          python: true
+      - uses: accuser/check-mark@v1
+      - uses: accuser/build-mark@v1
+        with:
+          cache-execution: true
+      - uses: accuser/deploy-mark@v1
+        with:
+          target: netlify
+          netlify-site-id: ${{ vars.NETLIFY_SITE_ID }}
+          preview: true
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}

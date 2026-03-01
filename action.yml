@@ -1,0 +1,163 @@
+name: "Setup Mark"
+description: "Install Mark and optional dependencies (Python/Jupyter, Typst, Pagefind)"
+branding:
+  icon: book-open
+  color: blue
+
+inputs:
+  mark-version:
+    description: "Mark version to install (e.g. '0.3.0' or 'latest')"
+    default: "latest"
+  python:
+    description: "Install Python with jupyter_client and ipykernel"
+    default: "false"
+  python-version:
+    description: "Python version (when python is true)"
+    default: "3.12"
+  typst:
+    description: "Install Typst for PDF output"
+    default: "false"
+  pagefind:
+    description: "Install Pagefind for search indexing"
+    default: "false"
+
+outputs:
+  mark-version:
+    description: "Resolved Mark version that was installed"
+    value: ${{ steps.resolve.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve version
+      id: resolve
+      shell: bash
+      run: |
+        VERSION="${{ inputs.mark-version }}"
+        if [ "$VERSION" = "latest" ]; then
+          VERSION=$(curl -fsSL https://api.github.com/repos/${{ github.repository_owner }}/mark/releases/latest \
+            | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "Resolved Mark version: $VERSION"
+
+    - name: Map platform names
+      id: platform
+      shell: bash
+      run: |
+        case "${{ runner.os }}" in
+          Linux)  OS="linux" ;;
+          macOS)  OS="darwin" ;;
+          Windows) OS="windows" ;;
+          *) echo "::error::Unsupported OS: ${{ runner.os }}"; exit 1 ;;
+        esac
+        case "${{ runner.arch }}" in
+          X64)   ARCH="amd64" ;;
+          ARM64) ARCH="arm64" ;;
+          *) echo "::error::Unsupported arch: ${{ runner.arch }}"; exit 1 ;;
+        esac
+        EXT="tar.gz"
+        if [ "${{ runner.os }}" = "Windows" ]; then EXT="zip"; fi
+        echo "os=$OS" >> "$GITHUB_OUTPUT"
+        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
+        echo "ext=$EXT" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Mark binaries
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/mark-bin
+        key: mark-binary-${{ steps.resolve.outputs.version }}-${{ steps.platform.outputs.os }}-${{ steps.platform.outputs.arch }}
+
+    - name: Download Mark
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        VERSION="${{ steps.resolve.outputs.version }}"
+        OS="${{ steps.platform.outputs.os }}"
+        ARCH="${{ steps.platform.outputs.arch }}"
+        EXT="${{ steps.platform.outputs.ext }}"
+        INSTALL_DIR="${{ runner.temp }}/mark-bin"
+        mkdir -p "$INSTALL_DIR"
+
+        REPO="${{ github.repository_owner }}/mark"
+        BASE="https://github.com/$REPO/releases/download/v${VERSION}"
+
+        # Download mark
+        MARK_ARCHIVE="mark_${VERSION}_${OS}_${ARCH}.${EXT}"
+        echo "Downloading $MARK_ARCHIVE..."
+        curl -fsSL "$BASE/$MARK_ARCHIVE" -o "/tmp/$MARK_ARCHIVE"
+        if [ "$EXT" = "zip" ]; then
+          unzip -o "/tmp/$MARK_ARCHIVE" -d "$INSTALL_DIR"
+        else
+          tar xzf "/tmp/$MARK_ARCHIVE" -C "$INSTALL_DIR"
+        fi
+
+        # Download mark-lsp
+        LSP_ARCHIVE="mark-lsp_${VERSION}_${OS}_${ARCH}.${EXT}"
+        echo "Downloading $LSP_ARCHIVE..."
+        curl -fsSL "$BASE/$LSP_ARCHIVE" -o "/tmp/$LSP_ARCHIVE"
+        if [ "$EXT" = "zip" ]; then
+          unzip -o "/tmp/$LSP_ARCHIVE" -d "$INSTALL_DIR"
+        else
+          tar xzf "/tmp/$LSP_ARCHIVE" -C "$INSTALL_DIR"
+        fi
+
+        chmod +x "$INSTALL_DIR/mark" "$INSTALL_DIR/mark-lsp" 2>/dev/null || true
+
+    - name: Add Mark to PATH
+      shell: bash
+      run: echo "${{ runner.temp }}/mark-bin" >> "$GITHUB_PATH"
+
+    - name: Setup Python
+      if: inputs.python == 'true'
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Jupyter
+      if: inputs.python == 'true'
+      shell: bash
+      run: pip install jupyter_client ipykernel
+
+    - name: Install Typst
+      if: inputs.typst == 'true'
+      shell: bash
+      run: |
+        TYPST_VERSION=$(curl -fsSL https://api.github.com/repos/typst/typst/releases/latest \
+          | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')
+        OS="${{ steps.platform.outputs.os }}"
+        ARCH="${{ steps.platform.outputs.arch }}"
+
+        # Map to Typst archive naming
+        case "${OS}-${ARCH}" in
+          linux-amd64)  TARGET="x86_64-unknown-linux-musl" ;;
+          linux-arm64)  TARGET="aarch64-unknown-linux-musl" ;;
+          darwin-amd64) TARGET="x86_64-apple-darwin" ;;
+          darwin-arm64) TARGET="aarch64-apple-darwin" ;;
+          *) echo "::error::Unsupported platform for Typst: ${OS}-${ARCH}"; exit 1 ;;
+        esac
+
+        ARCHIVE="typst-${TARGET}.tar.xz"
+        curl -fsSL "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/${ARCHIVE}" -o /tmp/typst.tar.xz
+        tar xJf /tmp/typst.tar.xz -C "${{ runner.temp }}/mark-bin" --strip-components=1
+        echo "Installed Typst $TYPST_VERSION"
+
+    - name: Install Pagefind
+      if: inputs.pagefind == 'true'
+      shell: bash
+      run: npm install -g pagefind
+
+    - name: Run mark doctor
+      shell: bash
+      run: |
+        mark doctor --json 2>/dev/null | python3 -c "
+        import json, sys
+        try:
+            report = json.load(sys.stdin)
+        except:
+            sys.exit(0)
+        for check in report.get('checks', []):
+            if check.get('status') == 'fail':
+                print(f\"::warning::mark doctor: {check.get('name', 'unknown')}: {check.get('message', 'failed')}\")
+        " || true

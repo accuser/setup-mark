@@ -1,0 +1,47 @@
+# Example: Simple website with GitHub Pages deployment
+# Copy this file to .github/workflows/deploy.yml in your Mark project.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Required for GitHub Pages deployment.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Only allow one deployment at a time.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: accuser/setup-mark@v1
+      - uses: accuser/check-mark@v1
+        with:
+          strict: true
+
+  build-and-deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: accuser/setup-mark@v1
+        with:
+          pagefind: true
+      - uses: accuser/build-mark@v1
+      - uses: accuser/deploy-mark@v1
+        id: deploy
+        with:
+          target: github-pages
